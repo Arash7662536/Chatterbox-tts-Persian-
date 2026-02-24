@@ -18,7 +18,7 @@ import librosa
 import numpy as np
 from tqdm import tqdm
 from huggingface_hub import hf_hub_download
-
+from safetensors.torch import load_file as load_safetensors
 
 # Import Chatterbox components
 from chatterbox.mtl_tts import ChatterboxMultilingualTTS, punc_norm
@@ -712,7 +712,6 @@ def compute_loss(
     
     return loss
 
-
 def main():
     """Main training function"""
     print(f"Starting Chatterbox TTS LoRA fine-tuning")
@@ -733,12 +732,22 @@ def main():
     train_samples = samples[val_size:]
     
     print(f"Train samples: {len(train_samples)}, Validation samples: {len(val_samples)}")
-    # Gemini API doesn't need to be moved to CPU
+    
     # Load Chatterbox model
-    print("Loading Chatterbox TTS model...")
+    print("Loading Chatterbox TTS Base Multilingual model...")
     model = ChatterboxMultilingualTTS.from_pretrained(device=DEVICE)
-    # Restart training
-    #model = ChatterboxTTS.from_local("./checkpoints_lora/merged_model", DEVICE)
+
+    # =========================================================================
+    # ADDED: Load Thomcles Farsi T3 Weights BEFORE LoRA Injection
+    # =========================================================================
+    print("Loading Thomcles Farsi base weights (t3_fa.safetensors)...")
+    try:
+        t3_state = load_safetensors("t3_fa.safetensors", device=DEVICE)
+        model.t3.load_state_dict(t3_state)
+        print("Successfully loaded Farsi base weights.")
+    except Exception as e:
+        raise RuntimeError(f"Failed to load t3_fa.safetensors. Ensure the file is in the same directory. Error: {e}")
+    # =========================================================================
 
     # Inject LoRA layers
     print("Injecting LoRA layers...")
@@ -914,6 +923,13 @@ def main():
     # Clone the model state for merging
     merged_model = ChatterboxMultilingualTTS.from_pretrained(device=DEVICE)
     
+    # =========================================================================
+    # ADDED: Load Thomcles Farsi T3 Weights AGAIN for the final merged output
+    # =========================================================================
+    print("Injecting Farsi base weights into the final merged model...")
+    merged_model.t3.load_state_dict(t3_state)
+    # =========================================================================
+
     # Re-inject LoRA layers and load final weights
     merged_lora_layers = inject_lora_layers(
         merged_model.t3.tfmr,
@@ -958,7 +974,6 @@ def main():
     print(f"  model = ChatterboxMultilingualTTS.from_local('{merged_dir}', device='{DEVICE}')")
     print("\nTo load the LoRA adapter:")
     print(f"  lora_layers = load_lora_adapter(model, '{final_adapter_path}')")
-
 def load_audio_samples(audio_dir: str) -> List[AudioSample]:
     """
     Load audio samples from metadata.csv file
